@@ -57,3 +57,7 @@ If you connect a Git repo to Pages, it deploys the site only; run
 - Everyone shares one matchmaker. That suits a launch; a very large crowd would need it split, for example by topic.
 - Blocks work by IP address, so a VPN gets around them, and people sharing a network share a block.
 - The word filter is English only and will miss things. There is no moderator screen.
+
+## License
+
+MIT, see `LICENSE`. The Geist font has its own license, in `public/geist-license.txt`.

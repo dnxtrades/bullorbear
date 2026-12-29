@@ -1,6 +1,7 @@
 {
   "name": "bullorbear",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "wrangler pages dev -c wrangler.toml -c worker/wrangler.toml --port 8788",
