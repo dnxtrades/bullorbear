@@ -11,10 +11,14 @@ const REJECTED = {
   link: "Not sent: links and web addresses aren't allowed here.",
   handle: "Not sent: usernames aren't allowed here.",
   phone: "Not sent: that looks like a phone number.",
+  abuse: "Not sent: that's abusive. Threats and slurs get you banned.",
+  strike: "Not sent. Ask again and you'll be banned for 7 days.",
   fast: "Not sent: you're going too fast. Wait a moment and try again.",
 };
 const REFUSED = {
   blocked: ["You're blocked for now", "People on your network were reported several times. Blocks end within 24 hours."],
+  banned: ["You're banned for threats or abuse"],
+  network_banned: ["This network is banned for threats or abuse"],
   too_many: ["Too many open chats", "Close some of your other BullOrBear tabs, then try again."],
 };
 
@@ -42,7 +46,8 @@ function receive(m) {
   else if (m.t === "msg") { showTyping(false); addMessage(m.text, "them"); }
   else if (m.t === "sent") addMessage(m.text, "me");
   else if (m.t === "typing") showTyping(m.on);
-  else if (m.t === "left" && mode === "chat") endChat("They left the chat.");
+  else if (m.t === "left" && mode === "chat") endChat(m.why === "banned" ? "This chat was ended because the other person broke the rules." : "They left the chat.");
+  else if (m.t === "support") addSupport();
   else if (m.t === "reported") status("Reported. Thanks for telling us.");
   else if (m.t === "rejected") {
     status(REJECTED[m.why], true);
@@ -50,7 +55,9 @@ function receive(m) {
   } else if (m.t === "refused") {
     refused = true;
     showHome();
-    hint(REFUSED[m.why].join(". "), true);
+    const lines = [...REFUSED[m.why]];
+    if (m.until) lines.push("It ends on " + new Date(m.until).toLocaleString("en-GB", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }));
+    hint(lines.join(". ").replace(/\.?$/, "."), true);
   }
 }
 
@@ -147,6 +154,25 @@ function addMessage(text, who) {
   log.append(p);
   status("");
   if (stick) log.scrollTop = log.scrollHeight;
+}
+
+/** Only the person who wrote the message sees this. */
+function addSupport() {
+  if (document.querySelector(".support")) return;
+  const box = document.createElement("div");
+  box.className = "support";
+  const p = document.createElement("p");
+  p.textContent = "If you're thinking about ending your life, you don't have to handle it alone. You can talk to someone now, for free. If you're in immediate danger, call your local emergency number.";
+  const a = document.createElement("a");
+  a.href = "https://findahelpline.com";
+  a.target = "_blank";
+  a.rel = "noopener";
+  a.textContent = "Find a helpline in your country";
+  const small = document.createElement("small");
+  small.textContent = "Only you can see this.";
+  box.append(p, a, small);
+  $("log").append(box);
+  $("log").scrollTop = $("log").scrollHeight;
 }
 
 function showTyping(on) {

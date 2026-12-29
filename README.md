@@ -43,6 +43,7 @@ If you connect a Git repo to Pages, it deploys the site only; run
 - `functions/ws.js`: passes live connections to the matchmaker
 - `worker/src/index.js`: matching, reports and blocks (limits are at the top)
 - `worker/src/filter.js`: what can't be sent
+- `worker/src/language.js`: swearing, abuse and what gets someone banned (contains the words)
 - `worker/src/prices.js`: the top 10 prices, refreshed every 5 minutes
 - `worker/src/prompts.js`: the opening questions
 
@@ -55,4 +56,4 @@ If you connect a Git repo to Pages, it deploys the site only; run
 
 - Everyone shares one matchmaker. That suits a launch; a very large crowd would need it split, for example by topic.
 - Blocks work by IP address, so a VPN gets around them, and people sharing a network share a block.
-- There is no word filter for slurs and no moderator screen. Reports are the only moderation.
+- The word filter is English only and will miss things. There is no moderator screen.

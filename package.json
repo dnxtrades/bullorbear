@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler pages dev -c wrangler.toml -c worker/wrangler.toml --port 8788",
-    "test": "node test/filter.test.js && node test/chat.test.js",
+    "test": "node test/filter.test.js && node test/language.test.js && node test/chat.test.js",
     "deploy:worker": "wrangler deploy -c worker/wrangler.toml",
     "deploy:site": "wrangler pages deploy --branch main",
     "setup": "wrangler pages project create bullorbear --production-branch main",

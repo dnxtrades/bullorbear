@@ -4,8 +4,8 @@ import WebSocket from "ws";
 const URL_ = process.env.URL_ || "ws://localhost:8788/ws";
 const origin = URL_.replace(/^ws/, "http").replace("/ws", "");
 const all = [];
-async function person() {
-  const ws = new WebSocket(URL_, { origin });
+async function person(ip) {
+  const ws = new WebSocket(URL_, { origin, headers: ip ? { "CF-Connecting-IP": ip } : {} });
   all.push(ws);
   const queue = [], waiting = [];
   ws.on("message", (d) => { const m = JSON.parse(d); const w = waiting.findIndex((x) => x.t === m.t); w >= 0 ? waiting.splice(w, 1)[0].ok(m) : queue.push(m); });
@@ -44,6 +44,28 @@ for (let i = 0; i < 15; i++) d.send({ t: "msg", text: "x" + i });
 assert.equal((await d.get("rejected")).why, "fast");
 // Other sites can't connect
 await assert.rejects(new Promise((ok, no) => new WebSocket(URL_, { origin: "https://evil.example" }).on("open", ok).on("error", no)));
+all.forEach((w) => w.close()); await nap(300);
+// Threats: chat ends, sender is banned, message never arrives
+const rnd = () => `10.${[0, 0, 0].map(() => Math.floor(Math.random() * 250)).join(".")}`;
+const [ipE, ipG] = [rnd(), rnd()];
+async function pair(ip) {
+  const [x, y] = [await person(ip), await person()];
+  x.send({ t: "find", topic: "crypto", stance: "bull" }); await x.get("waiting");
+  y.send({ t: "find", topic: "crypto", stance: "bear" }); await y.get("matched"); await x.get("matched");
+  return [x, y];
+}
+const [e, f] = await pair(ipE);
+e.send({ t: "msg", text: "I want to kill myself after this trade" });
+await e.get("support"); await f.get("msg"); assert(!f.has("support"));
+e.send({ t: "msg", text: "holy shit" }); assert.equal((await f.get("msg")).text, "holy s***");
+e.send({ t: "msg", text: "k y s" });
+const ban = await e.get("refused");
+assert.equal(ban.why, "banned"); assert(Math.abs(ban.until - Date.now() - 7 * 864e5) < 5000);
+assert.equal((await f.get("left")).why, "banned"); assert(!f.has("msg"));
+assert.equal((await (await person(ipE)).get("refused")).why, "network_banned");
+const [g, h] = await pair(ipG);
+g.send({ t: "msg", text: "send nudes" }); assert.equal((await g.get("rejected")).why, "strike");
+g.send({ t: "msg", text: "send nudes" }); assert.equal((await g.get("refused")).why, "banned"); assert(!h.has("msg"));
 all.forEach((w) => w.close());
 console.log("chat: ok");
 process.exit(0);

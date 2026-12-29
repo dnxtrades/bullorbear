@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { clean, findProblem } from "./filter.js";
+import { judge } from "./language.js";
 import { promptFor } from "./prompts.js";
 import { Prices } from "./prices.js";
 
@@ -9,6 +10,7 @@ const REASONS = ["scam", "abuse", "sexual", "underage", "other"];
 
 const DAY = 24 * 60 * 60 * 1000;
 const REPORTS_TO_BLOCK = 3;       // different people, within a day
+const BAN = 7 * DAY;              // for threats and slurs
 const REMATCH_PAUSE = 30 * 1000;  // don't pair the same two again right away
 const MAX_PER_NETWORK = 10;       // open connections from one IP address
 
@@ -37,6 +39,8 @@ export class Lobby extends DurableObject {
           target TEXT, reporter TEXT, reason TEXT, at INTEGER,
           PRIMARY KEY (target, reporter))`
       );
+      ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS bans (net TEXT PRIMARY KEY, until INTEGER)");
+      ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS strikes (net TEXT PRIMARY KEY, at INTEGER)");
       this.salt = await ctx.storage.get("salt");
       if (!this.salt) {
         this.salt = crypto.randomUUID();
@@ -51,6 +55,8 @@ export class Lobby extends DurableObject {
     const net = await this.hash(request.headers.get("CF-Connecting-IP") || "local");
     const { 0: client, 1: server } = new WebSocketPair();
 
+    const until = this.bannedUntil(net);
+    if (until) return this.refuse(client, server, "network_banned", until);
     if (this.isBlocked(net)) return this.refuse(client, server, "blocked");
     let same = 0;
     for (const ws of this.people.values()) if (ws.deserializeAttachment()?.net === net) same++;
@@ -64,9 +70,9 @@ export class Lobby extends DurableObject {
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  refuse(client, server, why) {
+  refuse(client, server, why, until) {
     server.accept();
-    send(server, { t: "refused", why });
+    send(server, { t: "refused", why, until });
     server.close(1008, why);
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -141,7 +147,7 @@ export class Lobby extends DurableObject {
   }
 
   /** Ends the conversation for the other person and returns my updated record. */
-  endChat(me) {
+  endChat(me, why) {
     const now = Date.now();
     const other = me.state === "chat" && this.people.get(me.peer);
     if (other) {
@@ -149,7 +155,7 @@ export class Lobby extends DurableObject {
       if (them.peer === me.id) {
         Object.assign(them, { state: "idle", peer: null, endedAt: now });
         save(other, them);
-        send(other, { t: "left" });
+        send(other, { t: "left", why });
       }
     }
     return Object.assign(me, { state: "idle", peer: null, endedAt: now });
@@ -161,8 +167,52 @@ export class Lobby extends DurableObject {
     if (!text) return;
     const why = findProblem(text);
     if (why) return send(ws, { t: "rejected", why, text });
-    send(ws, { t: "sent", text });
-    send(this.people.get(me.peer), { t: "msg", text });
+
+    const verdict = judge(text);
+    if (verdict.action === "ban") return this.ban(me);
+    if (verdict.action === "strike") {
+      if (this.strike(me.net)) return this.ban(me);
+      return send(ws, { t: "rejected", why: "strike", text });
+    }
+    if (verdict.action === "block") return send(ws, { t: "rejected", why: "abuse", text });
+    send(ws, { t: "sent", text: verdict.text });
+    if (verdict.support) send(ws, { t: "support" });
+    send(this.people.get(me.peer), { t: "msg", text: verdict.text });
+  }
+
+  /** Ends the chat and keeps this network out for a week. The message isn't saved. */
+  ban(me) {
+    const now = Date.now();
+    const until = now + BAN;
+    const sql = this.ctx.storage.sql;
+    sql.exec("DELETE FROM bans WHERE until < ?", now);
+    sql.exec("INSERT OR REPLACE INTO bans VALUES (?, ?)", me.net, until);
+    this.endChat(me, "banned");
+    this.disconnect(me.net, "banned", until);
+  }
+
+  /** Records a strike. True if there was already one within a day. */
+  strike(net) {
+    const now = Date.now();
+    const sql = this.ctx.storage.sql;
+    sql.exec("DELETE FROM strikes WHERE at < ?", now - DAY);
+    const again = sql.exec("SELECT 1 FROM strikes WHERE net = ?", net).toArray().length > 0;
+    sql.exec("INSERT OR REPLACE INTO strikes VALUES (?, ?)", net, now);
+    return again;
+  }
+
+  bannedUntil(net) {
+    const [row] = this.ctx.storage.sql.exec("SELECT until FROM bans WHERE net = ? AND until > ?", net, Date.now()).toArray();
+    return row?.until ?? 0;
+  }
+
+  disconnect(net, why, until) {
+    for (const ws of [...this.people.values()]) {
+      if (ws.deserializeAttachment()?.net !== net) continue;
+      send(ws, { t: "refused", why, until });
+      this.gone(ws);
+      ws.close(1008, why);
+    }
   }
 
   report(ws, me, m) {
@@ -184,14 +234,7 @@ export class Lobby extends DurableObject {
     save(ws, me);
     send(ws, { t: "reported" });
 
-    if (this.isBlocked(target)) {
-      for (const other of [...this.people.values()]) {
-        if (other.deserializeAttachment()?.net !== target) continue;
-        send(other, { t: "refused", why: "blocked" });
-        this.gone(other);
-        other.close(1008, "blocked");
-      }
-    }
+    if (this.isBlocked(target)) this.disconnect(target, "blocked");
   }
 
   isBlocked(net) {
