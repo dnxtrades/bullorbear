@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<title>BullOrBear: anonymous chat about crypto and stocks</title>
+<meta name="description" content="Anonymous one-on-one chat about crypto and stocks. No sign-up.">
+<meta property="og:title" content="BullOrBear: anonymous chat about crypto and stocks">
+<meta property="og:description" content="Anonymous one-on-one chat about crypto and stocks. No sign-up.">
+<link rel="icon" href="/icon.svg">
+<link rel="preload" href="/geist.woff2" as="font" type="font/woff2" crossorigin>
+<meta name="color-scheme" content="light dark">
+<link rel="stylesheet" href="/style.css">
+<script src="/theme.js"></script>
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="up" d="M2 14 7.500 5 13 14z"/><path class="down" d="M11 10h11l-5.500 9z"/></svg>BullOrBear</a>
+  <span id="online" class="online"></span>
+  <button id="theme" class="icon" type="button">
+    <svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.500A8.500 8.500 0 0 1 9.500 4a8.500 8.500 0 1 0 10.500 10.500z"/></svg>
+    <svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.500v2.500M12 19v2.500M2.500 12H5M19 12h2.500M5.300 5.300 7 7M17 17l1.700 1.700M5.300 18.700 7 17M17 7l1.700-1.700"/></svg>
+  </button>
+</header>
+<section id="ticker" class="ticker" aria-label="Top 10 crypto prices, 24-hour change" hidden>
+  <div class="window"><div id="tape" class="tape"></div></div>
+  <a class="credit" href="https://www.coingecko.com" target="_blank" rel="noopener"><span>Data by </span>CoinGecko</a>
+  <button id="pause" class="icon" type="button" aria-label="Pause prices">
+    <svg class="is-playing" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12M15 6v12"/></svg>
+    <svg class="is-paused" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.500v13l10-6.500z"/></svg>
+  </button>
+</section>
+
+<main id="home" class="home">
+  <section class="intro">
+    <h1>Talk markets with someone who disagrees</h1>
+    <p>Anonymous one-on-one chat about crypto and stocks. Say where you stand, and we'll look for someone on the other side.</p>
+  </section>
+
+  <div class="card">
+    <form id="ticket">
+      <fieldset>
+        <legend>Right now I'm</legend>
+        <div class="choices stance">
+          <label><input type="radio" name="stance" value="bull" checked><span><i class="up" aria-hidden="true">▲</i>Bullish</span></label>
+          <label><input type="radio" name="stance" value="bear"><span><i class="down" aria-hidden="true">▼</i>Bearish</span></label>
+          <label><input type="radio" name="stance" value="unsure"><span>Not sure</span></label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>I want to talk about</legend>
+        <div class="choices">
+          <label><input type="radio" name="topic" value="crypto" checked><span>Crypto</span></label>
+          <label><input type="radio" name="topic" value="stocks"><span>Stocks</span></label>
+          <label><input type="radio" name="topic" value="any"><span>Either</span></label>
+        </div>
+      </fieldset>
+      <button class="go" type="submit">Find someone</button>
+      <p id="hint" class="hint" role="status">We'll look for someone bearish first.</p>
+      <p class="terms">By starting you confirm you're 18 or older and accept the <a href="/rules">rules and privacy notes</a>.</p>
+    </form>
+    <div id="looking" class="looking" hidden>
+      <div class="pulse" aria-hidden="true"><i></i><i></i></div>
+      <div role="status"><h2 id="looking-title"></h2><p id="looking-note"></p></div>
+      <button id="widen" class="plain" type="button" hidden>Look in crypto and stocks</button>
+      <button id="cancel" class="plain" type="button">Stop looking</button>
+    </div>
+  </div>
+
+  <figure class="example">
+    <figcaption>Example chat</figcaption>
+    <p class="prompt">What would have to happen for you to change your mind about Bitcoin?</p>
+    <p class="msg them" data-stance="bear">Show me people using it for something other than trading.</p>
+    <p class="msg me" data-stance="bull">Fair. For me, a year below the old high would do it.</p>
+  </figure>
+
+  <p class="foot">Strangers' opinions, not financial advice. Nobody here should ever need your seed phrase, your password or a deposit.</p>
+</main>
+
+<main id="chat" class="chat" hidden>
+  <h1 class="sr">Chat</h1>
+  <header class="book">
+    <div id="side-them" class="side"><span>Them</span><b id="them-stance"></b></div>
+    <div id="side-me" class="side me"><span>You</span><b id="me-stance"></b></div>
+  </header>
+  <div id="log" class="log" role="log" aria-live="polite" tabindex="0" aria-label="Messages"></div>
+  <p id="status" class="status" role="status"></p>
+  <form id="composer" class="composer">
+    <label class="sr" for="text">Message</label>
+    <textarea id="text" rows="1" maxlength="500" placeholder="Write a message" autocomplete="off"></textarea>
+    <button class="go send" type="submit">Send</button>
+  </form>
+  <nav class="actions" aria-label="Chat actions">
+    <button id="next" class="plain" type="button">Next person</button>
+    <button id="quit" class="plain" type="button">End chat</button>
+    <button id="report" class="plain report" type="button">Report</button>
+  </nav>
+</main>
+
+<dialog id="report-box" aria-labelledby="report-title">
+  <form method="dialog">
+    <h2 id="report-title">Report this person</h2>
+    <p>This ends the chat, and you won't be paired with them again this session.</p>
+    <label><input type="radio" name="reason" value="scam" checked> Scam or asking for money</label>
+    <label><input type="radio" name="reason" value="abuse"> Abuse or threats</label>
+    <label><input type="radio" name="reason" value="sexual"> Sexual messages</label>
+    <label><input type="radio" name="reason" value="underage"> Seems under 18</label>
+    <label><input type="radio" name="reason" value="other"> Something else</label>
+    <div class="row"><button class="go" value="send">Report</button><button class="plain" value="cancel">Cancel</button></div>
+  </form>
+</dialog>
+<script src="/app.js" type="module"></script>
+</body>
+</html>

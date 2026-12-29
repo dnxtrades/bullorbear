@@ -1,0 +1,49 @@
+// Needs `npm run dev` running in another terminal.
+import assert from "node:assert";
+import WebSocket from "ws";
+const URL_ = process.env.URL_ || "ws://localhost:8788/ws";
+const origin = URL_.replace(/^ws/, "http").replace("/ws", "");
+const all = [];
+async function person() {
+  const ws = new WebSocket(URL_, { origin });
+  all.push(ws);
+  const queue = [], waiting = [];
+  ws.on("message", (d) => { const m = JSON.parse(d); const w = waiting.findIndex((x) => x.t === m.t); w >= 0 ? waiting.splice(w, 1)[0].ok(m) : queue.push(m); });
+  await new Promise((ok, no) => { ws.on("open", ok); ws.on("error", no); });
+  return {
+    ws, has: (t) => queue.some((m) => m.t === t),
+    send: (m) => ws.send(JSON.stringify(m)),
+    get: (t) => { const i = queue.findIndex((m) => m.t === t); if (i >= 0) return Promise.resolve(queue.splice(i, 1)[0]);
+      return new Promise((ok, no) => { waiting.push({ t, ok }); setTimeout(() => no(new Error("no " + t)), 4000).unref(); }); },
+  };
+}
+const nap = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const [a, b, c, d] = [await person(), await person(), await person(), await person()];
+a.send({ t: "find", topic: "crypto", stance: "bull" }); await a.get("waiting");
+d.send({ t: "find", topic: "stocks", stance: "bear" }); await d.get("waiting"); // topics kept apart
+b.send({ t: "find", topic: "crypto", stance: "bear" });
+const [ma, mb] = [await a.get("matched"), await b.get("matched")];
+assert.equal(ma.stance, "bear"); assert.equal(mb.stance, "bull"); assert.equal(ma.prompt, mb.prompt);
+a.send({ t: "msg", text: "hi $BTC" });
+assert.equal((await b.get("msg")).text, "hi $BTC"); await a.get("sent");
+a.send({ t: "msg", text: "see scam.com" });
+assert.equal((await a.get("rejected")).why, "link"); await nap(150); assert(!b.has("msg"));
+// Skipping: both look again, and aren't put back together
+a.send({ t: "find", topic: "crypto", stance: "bull" }); await b.get("left"); await a.get("waiting");
+b.send({ t: "find", topic: "crypto", stance: "bear" }); await b.get("waiting");
+// c is bullish: b (bearish) must win over a (bullish), though a waited longer
+c.send({ t: "find", topic: "crypto", stance: "bull" });
+assert.equal((await c.get("matched")).stance, "bear"); await b.get("matched");
+b.ws.close(); await c.get("left");
+c.send({ t: "report", reason: "scam" }); await c.get("reported");
+// Flooding
+c.send({ t: "find", topic: "stocks", stance: "bull" }); await c.get("matched"); await d.get("matched");
+await nap(3000);
+for (let i = 0; i < 15; i++) d.send({ t: "msg", text: "x" + i });
+assert.equal((await d.get("rejected")).why, "fast");
+// Other sites can't connect
+await assert.rejects(new Promise((ok, no) => new WebSocket(URL_, { origin: "https://evil.example" }).on("open", ok).on("error", no)));
+all.forEach((w) => w.close());
+console.log("chat: ok");
+process.exit(0);
