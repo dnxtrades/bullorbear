@@ -13,6 +13,8 @@ const REPORTS_TO_BLOCK = 3;       // different people, within a day
 const BAN = 7 * DAY;              // for threats and slurs
 const REMATCH_PAUSE = 30 * 1000;  // don't pair the same two again right away
 const MAX_PER_NETWORK = 10;       // open connections from one IP address
+const BURST = 8;                  // messages at once, then one a second
+const LOGIN_PAUSE = 15 * 60 * 1000;
 
 export default {
   fetch: () => new Response("Not found", { status: 404 }),
@@ -21,17 +23,27 @@ export default {
 /**
  * One object holds everyone who is connected. Message text only passes
  * through it: nothing anyone writes is saved.
+ *
+ * `people` keeps everyone in memory as { ws, me }. A copy of `me` is attached
+ * to the socket, so it survives when Cloudflare puts the object to sleep.
  */
 export class Lobby extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.prices = new Prices(ctx.storage, env);
-    this.people = new Map(); // id -> socket
-    this.buckets = new Map(); // id -> rate limit
+    this.people = new Map();  // id -> { ws, me, left, at }
+    this.nets = new Map();    // network -> open connections
+    this.waiting = new Map(); // "topic stance" -> people waiting, longest first
+    this.badLogins = new Map();
+    for (const topic of TOPICS) for (const stance of STANCES) this.waiting.set(`${topic} ${stance}`, new Map());
+
+    const back = [];
     for (const ws of ctx.getWebSockets()) {
       const me = ws.deserializeAttachment();
-      if (me) this.people.set(me.id, ws);
+      if (me) back.push(this.add(ws, me));
     }
+    back.filter((p) => p.me.state === "waiting").sort((x, y) => x.me.since - y.me.since).forEach((p) => this.queue(p));
+
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
     ctx.blockConcurrencyWhile(async () => {
       ctx.storage.sql.exec(
@@ -49,23 +61,30 @@ export class Lobby extends DurableObject {
     });
   }
 
+  add(ws, me) {
+    const person = { ws, me, left: BURST, at: Date.now() };
+    this.people.set(me.id, person);
+    this.nets.set(me.net, (this.nets.get(me.net) || 0) + 1);
+    return person;
+  }
+  queue(p) { this.waiting.get(`${p.me.topic} ${p.me.stance}`).set(p.me.id, p); }
+  unqueue(p) { this.waiting.get(`${p.me.topic} ${p.me.stance}`)?.delete(p.me.id); }
+
   async fetch(request) {
-    if (new URL(request.url).pathname === "/prices") return this.prices.get();
+    const { pathname } = new URL(request.url);
+    if (pathname === "/prices") return this.prices.get();
 
     const net = await this.hash(request.headers.get("CF-Connecting-IP") || "local");
-    const { 0: client, 1: server } = new WebSocketPair();
+    if (pathname === "/api/admin") return this.admin(request, net);
 
+    const { 0: client, 1: server } = new WebSocketPair();
     const until = this.bannedUntil(net);
     if (until) return this.refuse(client, server, "network_banned", until);
     if (this.isBlocked(net)) return this.refuse(client, server, "blocked");
-    let same = 0;
-    for (const ws of this.people.values()) if (ws.deserializeAttachment()?.net === net) same++;
-    if (same >= MAX_PER_NETWORK) return this.refuse(client, server, "too_many");
+    if ((this.nets.get(net) || 0) >= MAX_PER_NETWORK) return this.refuse(client, server, "too_many");
 
-    const me = { id: crypto.randomUUID(), net, state: "idle", avoid: [] };
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment(me);
-    this.people.set(me.id, server);
+    save(this.add(server, { id: crypto.randomUUID(), net, state: "idle", avoid: [] }));
     send(server, { t: "hello", online: this.people.size });
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -77,91 +96,107 @@ export class Lobby extends DurableObject {
     return new Response(null, { status: 101, webSocket: client });
   }
 
+  person(ws) { return this.people.get(ws.deserializeAttachment()?.id); }
+
   async webSocketMessage(ws, raw) {
     if (typeof raw !== "string" || raw.length > 4000) return;
     let m;
     try { m = JSON.parse(raw); } catch { return; }
-    const me = ws.deserializeAttachment();
-    if (!me || !m) return;
-    if (!this.allow(me.id, m.t === "msg" ? 1 : 0.5)) {
+    const p = this.person(ws);
+    if (!p || !m) return;
+    if (!allow(p, m.t === "msg" ? 1 : 0.5)) {
       if (m.t === "msg") send(ws, { t: "rejected", why: "fast", text: m.text });
       return;
     }
 
-    if (m.t === "find") this.find(ws, me, m);
-    else if (m.t === "leave") this.leave(ws, me);
-    else if (m.t === "msg") this.message(ws, me, m);
-    else if (m.t === "typing" && me.state === "chat") send(this.people.get(me.peer), { t: "typing", on: !!m.on });
-    else if (m.t === "report") this.report(ws, me, m);
+    if (m.t === "find") this.find(p, m);
+    else if (m.t === "leave") this.leave(p);
+    else if (m.t === "msg") this.message(p, m);
+    else if (m.t === "typing" && p.me.state === "chat") send(this.people.get(p.me.peer)?.ws, { t: "typing", on: !!m.on });
+    else if (m.t === "report") this.report(p, m);
   }
 
-  webSocketClose(ws, code) { this.gone(ws); try { ws.close(code === 1005 || code === 1006 ? 1000 : code); } catch {} }
-  webSocketError(ws) { this.gone(ws); }
+  webSocketClose(ws, code) { this.gone(this.person(ws)); try { ws.close(code === 1005 || code === 1006 ? 1000 : code); } catch {} }
+  webSocketError(ws) { this.gone(this.person(ws)); }
 
-  gone(ws) {
-    const me = ws.deserializeAttachment();
-    if (!me || !this.people.has(me.id)) return;
-    this.people.delete(me.id);
-    this.buckets.delete(me.id);
-    this.endChat(me);
+  gone(p, why) {
+    if (!p) return;
+    this.people.delete(p.me.id);
+    const open = this.nets.get(p.me.net) - 1;
+    if (open > 0) this.nets.set(p.me.net, open); else this.nets.delete(p.me.net);
+    this.stop(p, why);
   }
 
-  find(ws, me, m) {
-    if (me.state === "chat") me = this.endChat(me);
-    me.topic = TOPICS.includes(m.topic) ? m.topic : "any";
-    me.stance = STANCES.includes(m.stance) ? m.stance : "unsure";
-    if (me.state !== "waiting") me.since = Date.now();
-    me.state = "waiting";
-
-    // Best available person: someone who disagrees first, then whoever has waited longest.
-    let best = null;
-    for (const other of this.people.values()) {
-      const them = other.deserializeAttachment();
-      if (!them || them.id === me.id || them.state !== "waiting" || !compatible(me, them)) continue;
-      const score = opposite(me.stance, them.stance) ? 1 : 0;
-      if (!best || score > best.score || (score === best.score && them.since < best.them.since)) {
-        best = { ws: other, them, score };
-      }
+  find(p, m) {
+    const { me } = p;
+    const topic = TOPICS.includes(m.topic) ? m.topic : "any";
+    const stance = STANCES.includes(m.stance) ? m.stance : "unsure";
+    // Asking again with the same choice keeps your place in the queue.
+    if (me.state !== "waiting" || me.topic !== topic || me.stance !== stance) {
+      this.stop(p);
+      Object.assign(me, { topic, stance, state: "waiting", since: Date.now() });
+      this.queue(p);
     }
-    if (!best) {
-      save(ws, me);
-      send(ws, { t: "waiting", online: this.people.size });
+
+    const other = this.bestMatch(me);
+    if (!other) {
+      save(p);
+      send(p.ws, { t: "waiting", online: this.people.size });
       return;
     }
 
-    const { ws: other, them } = best;
-    const topic = me.topic === "any" ? them.topic : me.topic;
-    const prompt = promptFor(topic);
+    this.unqueue(p);
+    this.unqueue(other);
+    const them = other.me;
+    const shared = me.topic === "any" ? them.topic : me.topic;
+    const prompt = promptFor(shared);
     Object.assign(me, { state: "chat", peer: them.id, lastId: them.id, lastNet: them.net });
     Object.assign(them, { state: "chat", peer: me.id, lastId: me.id, lastNet: me.net });
-    save(ws, me);
-    save(other, them);
-    send(ws, { t: "matched", topic, prompt, stance: them.stance });
-    send(other, { t: "matched", topic, prompt, stance: me.stance });
+    save(p);
+    save(other);
+    send(p.ws, { t: "matched", topic: shared, prompt, stance: them.stance });
+    send(other.ws, { t: "matched", topic: shared, prompt, stance: me.stance });
   }
 
-  leave(ws, me) {
-    if (me.state === "chat") me = this.endChat(me);
-    me.state = "idle";
-    save(ws, me);
-  }
-
-  /** Ends the conversation for the other person and returns my updated record. */
-  endChat(me, why) {
-    const now = Date.now();
-    const other = me.state === "chat" && this.people.get(me.peer);
-    if (other) {
-      const them = other.deserializeAttachment();
-      if (them.peer === me.id) {
-        Object.assign(them, { state: "idle", peer: null, endedAt: now });
-        save(other, them);
-        send(other, { t: "left", why });
+  /** Someone who disagrees first, then whoever has waited longest. */
+  bestMatch(me) {
+    const topics = me.topic === "any" ? TOPICS : [me.topic, "any"];
+    const opposite = { bull: "bear", bear: "bull" }[me.stance];
+    for (const stances of [[opposite], STANCES.filter((s) => s !== opposite)]) {
+      let best = null;
+      for (const topic of topics) for (const stance of stances) {
+        for (const other of this.waiting.get(`${topic} ${stance}`)?.values() ?? []) {
+          if (!compatible(me, other.me)) continue;
+          if (!best || other.me.since < best.me.since) best = other;
+          break;
+        }
       }
+      if (best) return best;
     }
-    return Object.assign(me, { state: "idle", peer: null, endedAt: now });
+    return null;
   }
 
-  message(ws, me, m) {
+  leave(p) { this.stop(p); save(p); }
+
+  /** Takes someone out of the queue or their chat, and tells the other person. */
+  stop(p, why) {
+    const { me } = p;
+    if (me.state === "waiting") this.unqueue(p);
+    if (me.state === "chat") {
+      const now = Date.now();
+      const other = this.people.get(me.peer);
+      if (other?.me.peer === me.id) {
+        Object.assign(other.me, { state: "idle", peer: null, endedAt: now });
+        save(other);
+        send(other.ws, { t: "left", why });
+      }
+      me.endedAt = now;
+    }
+    Object.assign(me, { state: "idle", peer: null });
+  }
+
+  message(p, m) {
+    const { ws, me } = p;
     if (me.state !== "chat") return;
     const text = clean(m.text ?? "");
     if (!text) return;
@@ -169,25 +204,26 @@ export class Lobby extends DurableObject {
     if (why) return send(ws, { t: "rejected", why, text });
 
     const verdict = judge(text);
-    if (verdict.action === "ban") return this.ban(me);
+    if (verdict.action === "ban") return this.ban(p);
     if (verdict.action === "strike") {
-      if (this.strike(me.net)) return this.ban(me);
+      if (this.strike(me.net)) return this.ban(p);
       return send(ws, { t: "rejected", why: "strike", text });
     }
     if (verdict.action === "block") return send(ws, { t: "rejected", why: "abuse", text });
     send(ws, { t: "sent", text: verdict.text });
     if (verdict.support) send(ws, { t: "support" });
-    send(this.people.get(me.peer), { t: "msg", text: verdict.text });
+    send(this.people.get(me.peer)?.ws, { t: "msg", text: verdict.text });
   }
 
   /** Ends the chat and keeps this network out for a week. The message isn't saved. */
-  ban(me) {
+  ban(p) {
+    const { me } = p;
     const now = Date.now();
     const until = now + BAN;
     const sql = this.ctx.storage.sql;
     sql.exec("DELETE FROM bans WHERE until < ?", now);
     sql.exec("INSERT OR REPLACE INTO bans VALUES (?, ?)", me.net, until);
-    this.endChat(me, "banned");
+    this.stop(p, "banned");
     this.disconnect(me.net, "banned", until);
   }
 
@@ -207,18 +243,18 @@ export class Lobby extends DurableObject {
   }
 
   disconnect(net, why, until) {
-    for (const ws of [...this.people.values()]) {
-      if (ws.deserializeAttachment()?.net !== net) continue;
-      send(ws, { t: "refused", why, until });
-      this.gone(ws);
-      ws.close(1008, why);
+    for (const p of [...this.people.values()]) {
+      if (p.me.net !== net) continue;
+      send(p.ws, { t: "refused", why, until });
+      this.gone(p);
+      p.ws.close(1008, why);
     }
   }
 
-  report(ws, me, m) {
+  report(p, m) {
+    const { ws, me } = p;
     if (!me.lastNet) return;
     const target = me.lastNet;
-    const targetId = me.lastId;
     const now = Date.now();
     const sql = this.ctx.storage.sql;
     sql.exec("DELETE FROM reports WHERE at < ?", now - DAY);
@@ -228,13 +264,49 @@ export class Lobby extends DurableObject {
         target, me.net, REASONS.includes(m.reason) ? m.reason : "other", now
       );
     }
-    if (me.state === "chat") me = this.endChat(me);
-    me.avoid = [...me.avoid, targetId].slice(-20);
+    this.stop(p);
+    me.avoid = [...me.avoid, me.lastId].slice(-20);
     me.lastNet = me.lastId = null;
-    save(ws, me);
+    save(p);
     send(ws, { t: "reported" });
 
     if (this.isBlocked(target)) this.disconnect(target, "blocked");
+  }
+
+  /** For the owner only. Off until ADMIN_PASSWORD is set, with 12 characters or more. */
+  async admin(request, net) {
+    const reply = (data, status = 200) => Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
+    const password = this.env.ADMIN_PASSWORD || "";
+    if (password.length < 12) return reply({ error: "off" }, 404);
+
+    const now = Date.now();
+    const tries = (this.badLogins.get(net) || []).filter((at) => now - at < LOGIN_PAUSE);
+    if (tries.length >= 5) return reply({ error: "wait" }, 429);
+    const given = (request.headers.get("Authorization") || "").replace(/^Bearer /, "");
+    const [a, b] = await Promise.all([this.hash("admin" + decodeURIComponentSafe(given)), this.hash("admin" + password)]);
+    if (a !== b) {
+      this.badLogins.set(net, [...tries, now]);
+      return reply({ error: "password" }, 401);
+    }
+    this.badLogins.delete(net);
+
+    const sql = this.ctx.storage.sql;
+    if (request.method === "POST") {
+      const { unban } = await request.json().catch(() => ({}));
+      if (typeof unban !== "string") return reply({ error: "request" }, 400);
+      sql.exec("DELETE FROM bans WHERE net = ?", unban);
+      sql.exec("DELETE FROM strikes WHERE net = ?", unban);
+      sql.exec("DELETE FROM reports WHERE target = ?", unban);
+    }
+    let waiting = 0, chatting = 0;
+    for (const { me } of this.people.values()) { if (me.state === "waiting") waiting++; if (me.state === "chat") chatting++; }
+    return reply({
+      you: net, online: this.people.size, waiting, chats: Math.floor(chatting / 2), needed: REPORTS_TO_BLOCK,
+      bans: sql.exec("SELECT net, until FROM bans WHERE until > ? ORDER BY until DESC LIMIT 200", now).toArray(),
+      reports: sql.exec(
+        `SELECT target AS net, COUNT(*) AS n, GROUP_CONCAT(DISTINCT reason) AS reasons, MAX(at) AS at
+         FROM reports WHERE at > ? GROUP BY target ORDER BY n DESC, at DESC LIMIT 200`, now - DAY).toArray(),
+    });
   }
 
   isBlocked(net) {
@@ -242,18 +314,6 @@ export class Lobby extends DurableObject {
       .exec("SELECT COUNT(*) AS n FROM reports WHERE target = ? AND at > ?", net, Date.now() - DAY)
       .one();
     return n >= REPORTS_TO_BLOCK;
-  }
-
-  /** Eight messages in a burst, then about one a second. */
-  allow(id, cost) {
-    const now = Date.now();
-    const b = this.buckets.get(id) || { left: 8, at: now };
-    b.left = Math.min(8, b.left + (now - b.at) / 1000);
-    b.at = now;
-    this.buckets.set(id, b);
-    if (b.left < cost) return false;
-    b.left -= cost;
-    return true;
   }
 
   async hash(ip) {
@@ -264,11 +324,20 @@ export class Lobby extends DurableObject {
 }
 
 function compatible(a, b) {
-  if (a.topic !== b.topic && a.topic !== "any" && b.topic !== "any") return false;
-  if (a.avoid.includes(b.id) || b.avoid.includes(a.id)) return false;
+  if (a.id === b.id || a.avoid.includes(b.id) || b.avoid.includes(a.id)) return false;
   const justMet = a.lastId === b.id || b.lastId === a.id;
   return !(justMet && Date.now() - Math.max(a.endedAt || 0, b.endedAt || 0) < REMATCH_PAUSE);
 }
-const opposite = (a, b) => (a === "bull" && b === "bear") || (a === "bear" && b === "bull");
-const save = (ws, me) => { try { ws.serializeAttachment(me); } catch {} };
+
+/** A burst of messages, then about one a second. */
+function allow(p, cost) {
+  const now = Date.now();
+  p.left = Math.min(BURST, p.left + (now - p.at) / 1000);
+  p.at = now;
+  if (p.left < cost) return false;
+  p.left -= cost;
+  return true;
+}
+function decodeURIComponentSafe(s) { try { return decodeURIComponent(s); } catch { return s; } }
+function save(p) { try { p.ws.serializeAttachment(p.me); } catch {} }
 function send(ws, data) { try { ws?.send(JSON.stringify(data)); } catch {} }

@@ -20,7 +20,21 @@ const any = [
   "Gold, Bitcoin or an index fund: which would you give a newborn?",
   "What's the last thing that changed your mind about a trade?",
 ];
-export function promptFor(topic) {
-  const list = topic === "crypto" ? crypto : topic === "stocks" ? stocks : any;
+// Mixed in around New Year, from 31 December to 14 January.
+function newYear(now) {
+  const [month, day] = [now.getUTCMonth(), now.getUTCDate()];
+  if (!(month === 11 && day === 31) && !(month === 0 && day <= 14)) return [];
+  const year = month === 11 ? now.getUTCFullYear() + 1 : now.getUTCFullYear();
+  return [
+    `What's your boldest market call for ${year}?`,
+    `What was your best decision of ${year - 1}, and was it luck?`,
+    `Which popular trade falls apart in ${year}?`,
+    `What's your trading resolution for ${year}, and will it last until February?`,
+  ];
+}
+
+export function promptFor(topic, now = new Date()) {
+  const usual = topic === "crypto" ? crypto : topic === "stocks" ? stocks : any;
+  const list = [...usual, ...newYear(now)];
   return list[Math.floor(Math.random() * list.length)];
 }

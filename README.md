@@ -1,63 +1,67 @@
 # BullOrBear
 
-Anonymous one-on-one chat about crypto and stocks. Bulls get paired with bears first.
+Anonymous one-on-one chat about crypto and stocks. Say whether you're bullish or bearish, and it looks for someone who disagrees.
 
-## Put it online
+**[Try it: bullorbear.pages.dev](https://bullorbear.pages.dev)**
 
-You need Node 22 or newer and a Cloudflare account.
+![A chat between a bull and a bear](docs/chat.png)
 
-    npm install
-    npx wrangler login
-    npm run deploy:worker     # the matchmaker, always first
-    npm run setup             # creates the Pages project, once
-    npm run deploy:site
+- No accounts, and messages aren't saved
+- Every chat opens with a question
+- Stops links, contact details and wallet addresses, the usual start of a scam
+- Masks strong swearing, blocks abuse, and bans threats and slurs for 7 days
+- Privately shows helplines to anyone who may be in crisis
+- Live prices for the ten largest coins, light and dark mode, works on phones
 
-After that, `npm run deploy` updates both. If the name `bullorbear` is taken, Cloudflare
-gives you a slightly different pages.dev address.
+## How it works
 
-### Prices
+The site runs on Cloudflare Pages. Live connections go to one Durable Object, which pairs people and passes messages between them.
 
-The price strip works without a key, but CoinGecko limits keyless use heavily. Before
-launch, get a free Demo key at https://www.coingecko.com/en/api/pricing and add it:
-
-    npx wrangler secret put COINGECKO_KEY -c worker/wrangler.toml
-
-If prices can't be loaded, the strip hides and the chat carries on. Dollar-pegged and
-wrapped coins are left out; change that in `worker/src/prices.js`. Read CoinGecko's terms
-before you make money from the site: the free plan is limited and requires the credit link.
-
-### Good to know
-
-Dragging the folder into the dashboard won't work, because the site has server code.
-If you connect a Git repo to Pages, it deploys the site only; run
-`npm run deploy:worker` yourself when you change anything in `worker/`.
+| Where | What |
+|---|---|
+| `public/` | Pages, styles and browser code |
+| `functions/` | Passes requests to the matchmaker |
+| `worker/src/index.js` | Matching, reports, bans and the admin page |
+| `worker/src/filter.js` | Links, contacts and wallet addresses |
+| `worker/src/language.js` | Swearing and abuse (contains the words) |
+| `worker/src/prompts.js` | Opening questions |
+| `worker/src/prices.js` | Prices from CoinGecko |
 
 ## Run it on your computer
 
-    npm run dev               # http://localhost:8788, open it in two windows
-    npm test                  # in a second terminal
+You need Node 22 or newer.
 
-## Where things are
+    npm install
+    npm run dev        # http://localhost:8788, open it in two windows
+    npm test           # in a second terminal
+    npm run load       # a simulated crowd, also while dev is running
 
-- `public/`: the pages, styles and browser code
-- `functions/ws.js`: passes live connections to the matchmaker
-- `worker/src/index.js`: matching, reports and blocks (limits are at the top)
-- `worker/src/filter.js`: what can't be sent
-- `worker/src/language.js`: swearing, abuse and what gets someone banned (contains the words)
-- `worker/src/prices.js`: the top 10 prices, refreshed every 5 minutes
-- `worker/src/prompts.js`: the opening questions
+## Put your own copy online
 
-## Before you share it
+Import the repo into Cloudflare twice, in this order. Each push to `main` then updates both.
 
-- Put your name or company and a contact email in `public/rules.html`.
-- Have someone check the rules and privacy text for the countries you serve.
+1. **Workers**: name `bullorbear-lobby`, root directory `/worker`, deploy command `npx wrangler deploy`
+2. **Pages**: build output directory `public`, no build command
+
+Then add these to `bullorbear-lobby`, as type **Secret**:
+
+- `COINGECKO_KEY`: a free Demo key from [CoinGecko](https://www.coingecko.com/en/api/pricing). Without it, prices often don't load.
+- `ADMIN_PASSWORD`: 12 characters or more. Turns on `/admin`, where you can see and lift bans.
+
+Change the site address in `public/index.html`, and the contact and rules in `public/rules.html`.
+
+To deploy from a terminal instead: `npx wrangler login`, `npm run deploy:worker`, `npm run setup` (once), `npm run deploy:site`.
 
 ## Limits
 
-- Everyone shares one matchmaker. That suits a launch; a very large crowd would need it split, for example by topic.
-- Blocks work by IP address, so a VPN gets around them, and people sharing a network share a block.
-- The word filter is English only and will miss things. There is no moderator screen.
+- One matchmaker serves everyone. It handled 1,000 simulated people on a laptop-sized machine; much larger crowds need it split up.
+- The language filter is English only and will miss things, so reports matter.
+- Bans apply to a network, so people who share one share a ban.
+
+## Contributing
+
+Bug reports and pull requests are welcome. Good places to start are filters for other languages, new opening questions and accessibility. Please add a test when you change a filter, and run `npm test` first.
 
 ## License
 
-MIT, see `LICENSE`. The Geist font has its own license, in `public/geist-license.txt`.
+MIT, see [LICENSE](LICENSE). The Geist font has its own license, in `public/geist-license.txt`.

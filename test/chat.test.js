@@ -67,5 +67,16 @@ const [g, h] = await pair(ipG);
 g.send({ t: "msg", text: "send nudes" }); assert.equal((await g.get("rejected")).why, "strike");
 g.send({ t: "msg", text: "send nudes" }); assert.equal((await g.get("refused")).why, "banned"); assert(!h.has("msg"));
 all.forEach((w) => w.close());
+// Admin page: needs the password, and lifts a ban
+const admin = (pass, body) => fetch(origin + "/api/admin", { method: body ? "POST" : "GET", headers: { Authorization: "Bearer " + pass, "CF-Connecting-IP": ipE }, body: body && JSON.stringify(body) });
+if ((await admin("wrong")).status !== 404) { // off unless ADMIN_PASSWORD is set in worker/.dev.vars
+  const state = await (await admin("test-password-123")).json();
+  assert(state.bans.some((x) => x.net === state.you));
+  assert(!(await (await admin("test-password-123", { unban: state.you })).json()).bans.some((x) => x.net === state.you));
+  const back = await person(ipE); assert((await back.get("hello")).online > 0); back.ws.close();
+  for (let i = 0; i < 5; i++) assert.equal((await admin("wrong")).status, 401);
+  assert.equal((await admin("test-password-123")).status, 429);
+  console.log("admin: ok");
+}
 console.log("chat: ok");
 process.exit(0);

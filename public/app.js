@@ -22,28 +22,45 @@ const REFUSED = {
   too_many: ["Too many open chats", "Close some of your other BullOrBear tabs, then try again."],
 };
 
-let ws, want = null, mode = "home", retry, slow, typingOff, typingAt = 0, refused = false;
+let ws, want = null, mode = "home", retry, slow, typingOff, typingAt = 0, refused = false, failures = 0, reconnect;
+const TITLE = document.title;
 
 const pick = (name) => document.querySelector(`input[name=${name}]:checked`).value;
 const emit = (data) => ws?.readyState === 1 && ws.send(JSON.stringify(data));
 
 function connect() {
+  clearTimeout(reconnect);
   if (ws && ws.readyState < 2) return;
   const s = (ws = new WebSocket(location.origin.replace(/^http/, "ws") + "/ws"));
-  s.onopen = () => want && emit({ t: "find", ...want });
+  s.onopen = () => {
+    failures = 0;
+    if (mode !== "looking") return;
+    other("Looking for someone", LOOKING);
+    emit({ t: "find", ...want });
+  };
   s.onmessage = (e) => { if (e.data !== "pong") receive(JSON.parse(e.data)); };
   s.onclose = () => {
     if (ws !== s || refused) return;
     if (mode === "chat") endChat("Your connection dropped, so the chat ended.");
-    if (mode === "looking") { other("Reconnecting", "Your connection dropped. Trying again."); setTimeout(connect, 2000); }
+    failures++;
+    if (mode === "looking") {
+      if (failures < 4) other("Connecting", "This is taking longer than usual. Trying again.");
+      else other("We can't connect right now", "BullOrBear may be very busy. Keep this open and we'll keep trying.");
+      // Wait longer each time, at random, so a crowd doesn't all retry at once.
+      reconnect = setTimeout(connect, Math.min(30000, 1000 * 2 ** failures) * (0.5 + Math.random() / 2));
+    }
   };
 }
-setInterval(() => ws?.readyState === 1 && ws.send("ping"), 30000);
+setInterval(() => ws?.readyState === 1 && ws.send("ping"), 50000);
+const LOOKING = "Keep this open. The chat starts as soon as someone turns up.";
+
+/** Shows news in the tab title while the person is on another tab. */
+function nudge(text) { if (document.hidden) document.title = text; }
 
 function receive(m) {
-  if (m.online) $("online").textContent = m.online === 1 ? "You're the only one here" : `${m.online} people here`;
-  if (m.t === "matched") startChat(m);
-  else if (m.t === "msg") { showTyping(false); addMessage(m.text, "them"); }
+  if (m.online) $("online").textContent = m.online < 3 ? "" : `${m.online.toLocaleString("en-US")} people here`;
+  if (m.t === "matched") { startChat(m); nudge("Match found! BullOrBear"); }
+  else if (m.t === "msg") { showTyping(false); addMessage(m.text, "them"); nudge("New message, BullOrBear"); }
   else if (m.t === "sent") addMessage(m.text, "me");
   else if (m.t === "typing") showTyping(m.on);
   else if (m.t === "left" && mode === "chat") endChat(m.why === "banned" ? "This chat was ended because the other person broke the rules." : "They left the chat.");
@@ -72,12 +89,13 @@ function look(next) {
   $("chat").hidden = $("ticket").hidden = true;
   $("home").hidden = $("looking").hidden = false;
   $("widen").hidden = true;
-  other("Looking for someone", "Keep this tab open. The chat starts as soon as someone turns up.");
+  other("Looking for someone", LOOKING);
   $("cancel").focus({ preventScroll: true });
   clearInterval(retry); clearTimeout(slow);
-  retry = setInterval(() => emit({ t: "find", ...want }), 15000);
+  retry = setInterval(() => emit({ t: "find", ...want }), 20000);
   slow = setTimeout(() => {
-    other("Still looking", want.topic === "any" ? "It's quiet right now. Send a friend the link, or keep waiting." : `Nobody else is waiting to talk about ${want.topic} right now.`);
+    if (ws?.readyState !== 1) return;
+    other("Still looking", want.topic === "any" ? "It's quiet right now. Invite a friend, or keep waiting." : `Nobody else is waiting to talk about ${want.topic} right now.`);
     $("widen").hidden = want.topic === "any";
   }, 20000);
   if (ws?.readyState === 1) emit({ t: "find", ...want }); else connect();
@@ -94,6 +112,13 @@ function showHome() {
 $("ticket").addEventListener("change", () => hint(HINT[pick("stance")]));
 $("ticket").addEventListener("submit", (e) => { e.preventDefault(); look(); });
 $("cancel").onclick = () => { emit({ t: "leave" }); showHome(); $("ticket").querySelector(".go").focus(); };
+$("invite").onclick = async () => {
+  const data = { title: "BullOrBear", text: "Bull or bear? Come argue with me about the market.", url: location.origin };
+  try {
+    if (navigator.share) await navigator.share(data);
+    else { await navigator.clipboard.writeText(data.url); $("invite").textContent = "Link copied"; setTimeout(() => ($("invite").textContent = "Invite a friend"), 2500); }
+  } catch {}
+};
 $("widen").onclick = () => {
   document.querySelector("input[name=topic][value=any]").checked = true;
   look({ ...want, topic: "any" });
@@ -177,7 +202,7 @@ function addSupport() {
 
 function showTyping(on) {
   clearTimeout(typingOff);
-  if (on) { status("They're typing"); typingOff = setTimeout(() => showTyping(false), 5000); }
+  if (on) { status("They're typing"); typingOff = setTimeout(() => showTyping(false), 6000); }
   else if ($("status").textContent === "They're typing") status("");
 }
 
@@ -185,7 +210,7 @@ function grow() { const t = $("text"); t.style.height = "auto"; t.style.height =
 
 $("text").addEventListener("input", () => {
   grow();
-  if (Date.now() - typingAt > 3000) { typingAt = Date.now(); emit({ t: "typing", on: true }); }
+  if (Date.now() - typingAt > 4000) { typingAt = Date.now(); emit({ t: "typing", on: true }); }
 });
 $("text").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("composer").requestSubmit(); }
@@ -250,6 +275,12 @@ $("pause").onclick = () => {
 };
 loadPrices();
 setInterval(loadPrices, 5 * 60 * 1000);
-document.addEventListener("visibilitychange", () => document.hidden || loadPrices());
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return;
+  document.title = TITLE;
+  loadPrices();
+  // Phones close connections in the background.
+  if (mode === "looking" || mode === "home") refused || connect();
+});
 
 connect();

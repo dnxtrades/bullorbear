@@ -126,6 +126,14 @@ dialog input { accent-color: var(--action); margin-right: .4rem; }
 .page h2 { margin: 2rem 0 .5rem; font-size: 1.25rem; }
 .page li { margin-bottom: .4rem; } .page ul { padding-left: 1.2rem; } .page p + p { margin-top: .5rem; }
 
+#login { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1.5rem; }
+#login label { width: 100%; font-weight: 600; }
+#login input { flex: 1; min-width: 12rem; height: 3rem; padding: 0 .875rem; border: 1px solid var(--field); border-radius: 8px; background: var(--surface); }
+#note { margin-top: .75rem; }
+.page .people { list-style: none; padding: 0; margin-bottom: 1rem; }
+.people li { display: flex; align-items: center; gap: 1rem; padding: .75rem 0; border-top: 1px solid var(--line); }
+.people div { flex: 1; } .people small { display: block; color: var(--soft); font-size: .875rem; }
+
 @media (max-width: 54rem) {
   .home { display: flex; flex-direction: column; gap: 1.5rem; padding-top: 1.5rem; }
   .card { align-self: stretch; padding: 1.25rem; }
