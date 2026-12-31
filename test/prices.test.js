@@ -10,4 +10,5 @@ assert.deepEqual(pick(answer(["DOGE", "BNB", "XRP", "HYPE", "SOL", "ETH", "BTC"]
 const xyz = answer([coin("xyz:XYZ100", "28000", "27000"), coin("xyz:TSLA", "300", "310"), coin("xyz:NVDA", "160", "160"), coin("xyz:SP500", "7500", "7400")]);
 assert.deepEqual(pick(xyz, groups.indexes).map((r) => [r.symbol, r.price, r.index]), [["S&P 500", 7500, true], ["Nasdaq 100", 28000, true]]);
 assert.deepEqual(pick(xyz, groups.stocks).map((r) => r.symbol), ["NVDA", "TSLA"]);
+assert.equal(pick(answer(Object.keys(groups.stocks.names).map((n) => coin(n, "2", "1"))), groups.stocks).at(-1).symbol, "SPCX"); // none cut off
 console.log("prices: ok");

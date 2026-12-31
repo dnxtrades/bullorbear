@@ -7,9 +7,10 @@ const GROUPS = [
   { id: "crypto", dex: "", show: 5, names: {
     BTC: ["BTC", "Bitcoin"], ETH: ["ETH", "Ethereum"], SOL: ["SOL", "Solana"], HYPE: ["HYPE", "Hyperliquid"], BNB: ["BNB", "BNB"],
   } },
-  { id: "stocks", dex: "xyz", show: 7, names: {
+  { id: "stocks", dex: "xyz", show: 9, names: {
     "xyz:NVDA": ["NVDA", "Nvidia"], "xyz:AAPL": ["AAPL", "Apple"], "xyz:MSFT": ["MSFT", "Microsoft"], "xyz:GOOGL": ["GOOGL", "Alphabet"],
     "xyz:AMZN": ["AMZN", "Amazon"], "xyz:META": ["META", "Meta"], "xyz:TSLA": ["TSLA", "Tesla"],
+    "xyz:ANT": ["ANT", "Anthropic"], "xyz:SPCX": ["SPCX", "SpaceX"],
   } },
 ];
 const URL_ = "https://api.hyperliquid.xyz/info";
