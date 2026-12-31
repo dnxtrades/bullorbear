@@ -25,7 +25,7 @@ async function call(body) {
   $("login").hidden = true;
   $("panel").hidden = false;
   $("now").textContent = `${data.online} online, ${data.chats} chats, ${data.waiting} waiting, ${data.total} banned.`;
-  list("bans", data.bans, data.you, "Lift ban", (b) => `${WHY[b.why] || b.why}, ${when(b.at)}`, $("id").value.trim() ? "No ban with that ID. It may already be lifted." : "Nobody is banned.");
+  list("bans", data.bans, data.you, "Lift ban", (b) => `${WHY[b.why] || b.why}, ${when(b.at)}${b.wide ? ", whole network" : ""}`, $("id").value.trim() ? "No ban with that ID. It may already be lifted." : "Nobody is banned.");
   list("reports", data.reports, data.you, "Clear reports", (r) =>
     `${r.n} of ${data.needed} reports needed for a block: ${r.reasons.split(",").map((x) => REASONS[x] || x).join(", ")}`, "No reports.");
 }
@@ -33,7 +33,7 @@ async function call(body) {
 function list(id, rows, you, action, describe, empty) {
   $(id).replaceChildren(...rows.map((row) => {
     const li = document.createElement("li"), div = document.createElement("div"), small = document.createElement("small"), button = document.createElement("button");
-    div.textContent = (row.id || "Network " + row.net.slice(0, 8)) + (row.net === you ? " (the one you're on now)" : "");
+    div.textContent = (row.id || "Person " + row.net.slice(0, 8)) + (you.includes(row.net) ? " (you)" : "");
     small.textContent = describe(row);
     div.append(small);
     button.className = "plain";

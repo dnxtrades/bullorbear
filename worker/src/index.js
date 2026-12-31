@@ -12,6 +12,7 @@ const REASONS = ["scam", "abuse", "sexual", "underage", "other"];
 const DAY = 24 * 60 * 60 * 1000;
 const REPORTS_TO_BLOCK = 3;       // different people, within a day
 const REMATCH_PAUSE = 30 * 1000;  // don't pair the same two again right away
+const BANS_TO_PAUSE_NETWORK = 5;  // banned browsers on one network, within a day
 const MAX_PER_NETWORK = 10;       // open connections from one IP address
 const BURST = 8;                  // messages at once, then one a second
 const LOGIN_PAUSE = 15 * 60 * 1000;
@@ -52,7 +53,10 @@ export class Lobby extends DurableObject {
           PRIMARY KEY (target, reporter))`
       );
       // Bans last until the owner lifts them. `id` is what the banned person quotes.
+      // `net` holds who is banned: a browser's code, or a network's for browsers
+      // without a cookie and for older bans. `home` is the network it happened on.
       ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS banned (net TEXT PRIMARY KEY, id TEXT UNIQUE, why TEXT, at INTEGER)");
+      try { ctx.storage.sql.exec("ALTER TABLE banned ADD COLUMN home TEXT"); } catch {} // already there
       this.keepOldBans();
       ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS strikes (net TEXT PRIMARY KEY, at INTEGER)");
       this.salt = await ctx.storage.get("salt");
@@ -77,16 +81,19 @@ export class Lobby extends DurableObject {
     if (pathname === "/prices") return this.prices.get();
 
     const net = await this.hash(networkOf(request.headers.get("CF-Connecting-IP") || "local"));
-    if (pathname === "/api/admin") return this.admin(request, net);
+    const device = (request.headers.get("Cookie") || "").match(/(?:^|;\s*)device=([a-f0-9-]{36})(?:;|$)/)?.[1];
+    const who = device ? await this.hash("device" + device) : net;
+    if (pathname === "/api/admin") return this.admin(request, net, who);
 
     const { 0: client, 1: server } = new WebSocketPair();
-    const banId = this.banId(net);
-    if (banId) return this.refuse(client, server, "network_banned", banId);
-    if (this.isBlocked(net)) return this.refuse(client, server, "blocked");
+    if (this.banId(who)) return this.refuse(client, server, who === net ? "network_banned" : "banned", this.banId(who));
+    if (this.banId(net)) return this.refuse(client, server, "network_banned", this.banId(net));
+    if (this.isBlocked(who)) return this.refuse(client, server, "blocked");
+    if (this.isPaused(net)) return this.refuse(client, server, "network_paused");
     if ((this.nets.get(net) || 0) >= MAX_PER_NETWORK) return this.refuse(client, server, "too_many");
 
     this.ctx.acceptWebSocket(server);
-    save(this.add(server, { id: crypto.randomUUID(), net, state: "idle", avoid: [] }));
+    save(this.add(server, { id: crypto.randomUUID(), net, who, state: "idle", avoid: [] }));
     send(server, { t: "hello", online: this.people.size });
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -152,8 +159,8 @@ export class Lobby extends DurableObject {
     const them = other.me;
     const shared = me.topic === "any" ? them.topic : me.topic;
     const prompt = promptFor(shared);
-    Object.assign(me, { state: "chat", peer: them.id, lastId: them.id, lastNet: them.net });
-    Object.assign(them, { state: "chat", peer: me.id, lastId: me.id, lastNet: me.net });
+    Object.assign(me, { state: "chat", peer: them.id, lastId: them.id, lastWho: them.who });
+    Object.assign(them, { state: "chat", peer: me.id, lastId: me.id, lastWho: me.who });
     save(p);
     save(other);
     send(p.ws, { t: "matched", topic: shared, prompt, stance: them.stance });
@@ -208,7 +215,7 @@ export class Lobby extends DurableObject {
     const verdict = judge(text);
     if (verdict.action === "ban") return this.ban(p, verdict.why);
     if (verdict.action === "strike") {
-      if (this.strike(me.net)) return this.ban(p, "nudes");
+      if (this.strike(me.who)) return this.ban(p, "nudes");
       return send(ws, { t: "rejected", why: "strike", text });
     }
     if (verdict.action === "block") return send(ws, { t: "rejected", why: "abuse", text });
@@ -217,43 +224,43 @@ export class Lobby extends DurableObject {
     send(this.people.get(me.peer)?.ws, { t: "msg", text: verdict.text });
   }
 
-  /** Ends the chat and keeps this network out until the owner lifts it. The message isn't saved. */
+  /** Ends the chat and keeps this browser out until the owner lifts it. The message isn't saved. */
   ban(p, why) {
-    const { net } = p.me;
-    this.saveBan(net, why, Date.now());
+    const { who, net } = p.me;
+    this.saveBan(who, why, Date.now(), net);
     this.stop(p, "banned");
-    this.disconnect(net, "banned", this.banId(net));
+    this.disconnect(who, "banned", this.banId(who));
   }
 
-  saveBan(net, why, at) {
-    this.ctx.storage.sql.exec("INSERT OR IGNORE INTO banned VALUES (?, ?, ?, ?)", net, newBanId(), why, at);
+  saveBan(who, why, at, home) {
+    this.ctx.storage.sql.exec("INSERT OR IGNORE INTO banned (net, id, why, at, home) VALUES (?, ?, ?, ?, ?)", who, newBanId(), why, at, home);
   }
 
   /** Bans made before they had IDs. */
   keepOldBans() {
     const sql = this.ctx.storage.sql;
     if (!sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'bans'").toArray().length) return;
-    for (const { net } of sql.exec("SELECT net FROM bans WHERE until > ?", Date.now()).toArray()) this.saveBan(net, "earlier", Date.now());
+    for (const { net } of sql.exec("SELECT net FROM bans WHERE until > ?", Date.now()).toArray()) this.saveBan(net, "earlier", Date.now(), net);
     sql.exec("DROP TABLE bans");
   }
 
   /** Records a strike. True if there was already one within a day. */
-  strike(net) {
+  strike(who) {
     const now = Date.now();
     const sql = this.ctx.storage.sql;
     sql.exec("DELETE FROM strikes WHERE at < ?", now - DAY);
-    const again = sql.exec("SELECT 1 FROM strikes WHERE net = ?", net).toArray().length > 0;
-    sql.exec("INSERT OR REPLACE INTO strikes VALUES (?, ?)", net, now);
+    const again = sql.exec("SELECT 1 FROM strikes WHERE net = ?", who).toArray().length > 0;
+    sql.exec("INSERT OR REPLACE INTO strikes VALUES (?, ?)", who, now);
     return again;
   }
 
-  banId(net) {
-    return this.ctx.storage.sql.exec("SELECT id FROM banned WHERE net = ?", net).toArray()[0]?.id;
+  banId(who) {
+    return this.ctx.storage.sql.exec("SELECT id FROM banned WHERE net = ?", who).toArray()[0]?.id;
   }
 
-  disconnect(net, why, banId) {
+  disconnect(who, why, banId) {
     for (const p of [...this.people.values()]) {
-      if (p.me.net !== net) continue;
+      if (p.me.who !== who) continue;
       send(p.ws, { t: "refused", why, banId });
       this.gone(p);
       p.ws.close(1008, why);
@@ -262,12 +269,13 @@ export class Lobby extends DurableObject {
 
   report(p, m) {
     const { ws, me } = p;
-    if (!me.lastNet) return;
-    const target = me.lastNet;
+    if (!me.lastWho) return;
+    const target = me.lastWho;
     const now = Date.now();
     const sql = this.ctx.storage.sql;
     sql.exec("DELETE FROM reports WHERE at < ?", now - DAY);
-    if (target !== me.net) {
+    // Counted per network, so one person can't report as many browsers.
+    if (target !== me.who) {
       sql.exec(
         "INSERT OR REPLACE INTO reports VALUES (?, ?, ?, ?)",
         target, me.net, REASONS.includes(m.reason) ? m.reason : "other", now
@@ -275,7 +283,7 @@ export class Lobby extends DurableObject {
     }
     this.stop(p);
     me.avoid = [...me.avoid, me.lastId].slice(-20);
-    me.lastNet = me.lastId = null;
+    me.lastWho = me.lastId = null;
     save(p);
     send(ws, { t: "reported" });
 
@@ -283,7 +291,7 @@ export class Lobby extends DurableObject {
   }
 
   /** For the owner only. Off until ADMIN_PASSWORD is set, with 12 characters or more. */
-  async admin(request, net) {
+  async admin(request, net, who) {
     const reply = (data, status = 200) => Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
     const password = this.env.ADMIN_PASSWORD || "";
     if (password.length < 12) return reply({ error: "off" }, 404);
@@ -312,18 +320,26 @@ export class Lobby extends DurableObject {
     let waiting = 0, chatting = 0;
     for (const { me } of this.people.values()) { if (me.state === "waiting") waiting++; if (me.state === "chat") chatting++; }
     return reply({
-      you: net, online: this.people.size, waiting, chats: Math.floor(chatting / 2), needed: REPORTS_TO_BLOCK,
+      you: [who, net], online: this.people.size, waiting, chats: Math.floor(chatting / 2), needed: REPORTS_TO_BLOCK,
       total: sql.exec("SELECT COUNT(*) AS n FROM banned").one().n,
-      bans: sql.exec("SELECT net, id, why, at FROM banned WHERE id LIKE ? ORDER BY at DESC LIMIT 100", `BB-${typed}%`).toArray(),
+      bans: sql.exec("SELECT net, id, why, at, COALESCE(home, net) = net AS wide FROM banned WHERE id LIKE ? ORDER BY at DESC LIMIT 100", `BB-${typed}%`).toArray(),
       reports: sql.exec(
         `SELECT target AS net, COUNT(*) AS n, GROUP_CONCAT(DISTINCT reason) AS reasons, MAX(at) AS at
          FROM reports WHERE at > ? GROUP BY target ORDER BY n DESC, at DESC LIMIT 200`, now - DAY).toArray(),
     });
   }
 
-  isBlocked(net) {
+  /** Stops someone who keeps coming back with a fresh browser. */
+  isPaused(net) {
     const { n } = this.ctx.storage.sql
-      .exec("SELECT COUNT(*) AS n FROM reports WHERE target = ? AND at > ?", net, Date.now() - DAY)
+      .exec("SELECT COUNT(*) AS n FROM banned WHERE home = ? AND net != home AND at > ?", net, Date.now() - DAY)
+      .one();
+    return n >= BANS_TO_PAUSE_NETWORK;
+  }
+
+  isBlocked(who) {
+    const { n } = this.ctx.storage.sql
+      .exec("SELECT COUNT(*) AS n FROM reports WHERE target = ? AND at > ?", who, Date.now() - DAY)
       .one();
     return n >= REPORTS_TO_BLOCK;
   }

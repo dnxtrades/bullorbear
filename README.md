@@ -57,7 +57,7 @@ To deploy from a terminal instead: `npx wrangler login`, `npm run deploy:worker`
 
 - One matchmaker serves everyone. It handled 1,000 simulated people on a laptop-sized machine; much larger crowds need it split up.
 - The language filter is English only and will miss things, so reports matter.
-- Bans apply to a network, so people who share one share a ban.
+- Bans apply to a browser, through a cookie. Without cookies they fall back to the network, and a network with five bans in a day is paused.
 
 ## Contributing
 

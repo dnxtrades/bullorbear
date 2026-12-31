@@ -16,13 +16,14 @@ const REJECTED = {
   fast: "Not sent: you're going too fast. Wait a moment and try again.",
 };
 const REFUSED = {
-  blocked: ["You're blocked for now", "People on your network were reported several times. Blocks end within 24 hours."],
+  blocked: ["You're blocked for now", "Several people reported you. Blocks end within 24 hours."],
   banned: ["You're banned for threats or abuse"],
   network_banned: ["This network is banned for threats or abuse"],
+  network_paused: ["This network is paused", "Several people on it were banned today. Try again tomorrow, or use another network."],
   too_many: ["Too many open chats", "Close some of your other BullOrBear tabs, then try again."],
 };
 
-let ws, want = null, mode = "home", retry, slow, typingOff, typingAt = 0, refused = false, failures = 0, reconnect;
+let ws, want = null, mode = "home", retry, slow, typingOff, typingAt = 0, refused = false, failures = 0, reconnect, ready = false;
 const TITLE = document.title;
 
 const pick = (name) => document.querySelector(`input[name=${name}]:checked`).value;
@@ -30,6 +31,7 @@ const emit = (data) => ws?.readyState === 1 && ws.send(JSON.stringify(data));
 
 function connect() {
   clearTimeout(reconnect);
+  if (!ready) return;
   if (ws && ws.readyState < 2) return;
   const s = (ws = new WebSocket(location.origin.replace(/^http/, "ws") + "/ws"));
   s.onopen = () => {
@@ -302,4 +304,5 @@ document.addEventListener("visibilitychange", () => {
   if (mode === "looking" || mode === "home") refused || connect();
 });
 
-connect();
+// Makes sure this browser has its ID first, so a ban wouldn't hit the whole network.
+fetch("/api/device", { cache: "no-store", signal: AbortSignal.timeout(4000) }).catch(() => {}).finally(() => { ready = true; connect(); });
