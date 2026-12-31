@@ -2,7 +2,6 @@ const crypto = [
   "What would have to happen for you to change your mind about Bitcoin?",
   "Which coin do you think people will be embarrassed to have held?",
   "What's the worst trade you ever made, and what did it teach you?",
-  "Self-custody or exchange: where do you actually keep it, and why?",
   "Is there a crypto product you use that isn't about trading?",
   "Do four-year cycles still mean anything?",
 ];

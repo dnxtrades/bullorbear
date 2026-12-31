@@ -71,6 +71,9 @@ legend { padding: 0; margin-bottom: .5rem; font-weight: 600; }
 #ticket .go { width: 100%; font-size: 1.0625rem; }
 .hint { margin-top: .75rem; text-align: center; }
 .warn { color: var(--warn); font-weight: 600; }
+.hint span { display: block; margin-top: .5rem; color: var(--ink); font-weight: 400; }
+.hint .ban { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .5rem; }
+.ban b { font-size: 1.25rem; letter-spacing: .04em; user-select: all; }
 .terms { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--line); color: var(--soft); font-size: .875rem; }
 .looking { min-height: 21rem; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .75rem; text-align: center; }
 .looking h2 { font-size: 1.375rem; } .looking p { color: var(--soft); max-width: 18rem; }
@@ -126,9 +129,10 @@ dialog input { accent-color: var(--action); margin-right: .4rem; }
 .page h2 { margin: 2rem 0 .5rem; font-size: 1.25rem; }
 .page li { margin-bottom: .4rem; } .page ul { padding-left: 1.2rem; } .page p + p { margin-top: .5rem; }
 
-#login { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1.5rem; }
-#login label { width: 100%; font-weight: 600; }
-#login input { flex: 1; min-width: 12rem; height: 3rem; padding: 0 .875rem; border: 1px solid var(--field); border-radius: 8px; background: var(--surface); }
+#login, #search { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1.5rem; }
+#login label, #search label { width: 100%; font-weight: 600; }
+#login input, #search input { flex: 1; min-width: 12rem; height: 3rem; padding: 0 .875rem; border: 1px solid var(--field); border-radius: 8px; background: var(--surface); }
+#search { margin: 0 0 1rem; }
 #note { margin-top: .75rem; }
 .page .people { list-style: none; padding: 0; margin-bottom: 1rem; }
 .people li { display: flex; align-items: center; gap: 1rem; padding: .75rem 0; border-top: 1px solid var(--line); }

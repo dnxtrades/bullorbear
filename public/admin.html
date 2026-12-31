@@ -31,9 +31,15 @@
     <button class="go" type="submit">Open</button>
   </form>
   <p id="note" class="warn" role="status"></p>
+  <p id="done" role="status"></p>
   <div id="panel" hidden>
     <p id="now"></p>
-    <h2>Banned for 7 days</h2>
+    <h2>Banned</h2>
+    <form id="search">
+      <label for="id">Find a ban by ID</label>
+      <input id="id" type="search" placeholder="BB-" autocomplete="off" autocapitalize="characters">
+      <button class="plain" type="submit">Find</button>
+    </form>
     <ul id="bans" class="people"></ul>
     <h2>Reported in the last 24 hours</h2>
     <ul id="reports" class="people"></ul>

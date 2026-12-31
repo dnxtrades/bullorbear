@@ -60,18 +60,22 @@ await e.get("support"); await f.get("msg"); assert(!f.has("support"));
 e.send({ t: "msg", text: "holy shit" }); assert.equal((await f.get("msg")).text, "holy s***");
 e.send({ t: "msg", text: "k y s" });
 const ban = await e.get("refused");
-assert.equal(ban.why, "banned"); assert(Math.abs(ban.until - Date.now() - 7 * 864e5) < 5000);
+assert.equal(ban.why, "banned"); assert.match(ban.banId, /^BB-[2-9A-Z]{6}$/);
 assert.equal((await f.get("left")).why, "banned"); assert(!f.has("msg"));
-assert.equal((await (await person(ipE)).get("refused")).why, "network_banned");
+const again = await (await person(ipE)).get("refused");
+assert.equal(again.why, "network_banned"); assert.equal(again.banId, ban.banId);
 const [g, h] = await pair(ipG);
 g.send({ t: "msg", text: "send nudes" }); assert.equal((await g.get("rejected")).why, "strike");
 g.send({ t: "msg", text: "send nudes" }); assert.equal((await g.get("refused")).why, "banned"); assert(!h.has("msg"));
 all.forEach((w) => w.close());
 // Admin page: needs the password, and lifts a ban
-const admin = (pass, body) => fetch(origin + "/api/admin", { method: body ? "POST" : "GET", headers: { Authorization: "Bearer " + pass, "CF-Connecting-IP": ipE }, body: body && JSON.stringify(body) });
+const admin = (pass, body, id = "") => fetch(origin + "/api/admin?id=" + id, { method: body ? "POST" : "GET", headers: { Authorization: "Bearer " + pass, "CF-Connecting-IP": ipE }, body: body && JSON.stringify(body) });
 if ((await admin("wrong")).status !== 404) { // off unless ADMIN_PASSWORD is set in worker/.dev.vars
   const state = await (await admin("test-password-123")).json();
-  assert(state.bans.some((x) => x.net === state.you));
+  assert(state.bans.some((x) => x.net === state.you && x.id === ban.banId && x.why === "threat"));
+  const found = await (await admin("test-password-123", null, ban.banId.toLowerCase().replace("-", "%20"))).json();
+  assert.equal(found.bans.length, 1); assert.equal(found.bans[0].id, ban.banId);
+  assert.equal((await (await admin("test-password-123", null, "BB-222222")).json()).bans.length, 0);
   assert(!(await (await admin("test-password-123", { unban: state.you })).json()).bans.some((x) => x.net === state.you));
   const back = await person(ipE); assert((await back.get("hello")).online > 0); back.ws.close();
   for (let i = 0; i < 5; i++) assert.equal((await admin("wrong")).status, 401);

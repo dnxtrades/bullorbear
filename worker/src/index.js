@@ -10,7 +10,6 @@ const REASONS = ["scam", "abuse", "sexual", "underage", "other"];
 
 const DAY = 24 * 60 * 60 * 1000;
 const REPORTS_TO_BLOCK = 3;       // different people, within a day
-const BAN = 7 * DAY;              // for threats and slurs
 const REMATCH_PAUSE = 30 * 1000;  // don't pair the same two again right away
 const MAX_PER_NETWORK = 10;       // open connections from one IP address
 const BURST = 8;                  // messages at once, then one a second
@@ -51,7 +50,9 @@ export class Lobby extends DurableObject {
           target TEXT, reporter TEXT, reason TEXT, at INTEGER,
           PRIMARY KEY (target, reporter))`
       );
-      ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS bans (net TEXT PRIMARY KEY, until INTEGER)");
+      // Bans last until the owner lifts them. `id` is what the banned person quotes.
+      ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS banned (net TEXT PRIMARY KEY, id TEXT UNIQUE, why TEXT, at INTEGER)");
+      this.keepOldBans();
       ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS strikes (net TEXT PRIMARY KEY, at INTEGER)");
       this.salt = await ctx.storage.get("salt");
       if (!this.salt) {
@@ -78,8 +79,8 @@ export class Lobby extends DurableObject {
     if (pathname === "/api/admin") return this.admin(request, net);
 
     const { 0: client, 1: server } = new WebSocketPair();
-    const until = this.bannedUntil(net);
-    if (until) return this.refuse(client, server, "network_banned", until);
+    const banId = this.banId(net);
+    if (banId) return this.refuse(client, server, "network_banned", banId);
     if (this.isBlocked(net)) return this.refuse(client, server, "blocked");
     if ((this.nets.get(net) || 0) >= MAX_PER_NETWORK) return this.refuse(client, server, "too_many");
 
@@ -89,9 +90,9 @@ export class Lobby extends DurableObject {
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  refuse(client, server, why, until) {
+  refuse(client, server, why, banId) {
     server.accept();
-    send(server, { t: "refused", why, until });
+    send(server, { t: "refused", why, banId });
     server.close(1008, why);
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -204,9 +205,9 @@ export class Lobby extends DurableObject {
     if (why) return send(ws, { t: "rejected", why, text });
 
     const verdict = judge(text);
-    if (verdict.action === "ban") return this.ban(p);
+    if (verdict.action === "ban") return this.ban(p, verdict.why);
     if (verdict.action === "strike") {
-      if (this.strike(me.net)) return this.ban(p);
+      if (this.strike(me.net)) return this.ban(p, "nudes");
       return send(ws, { t: "rejected", why: "strike", text });
     }
     if (verdict.action === "block") return send(ws, { t: "rejected", why: "abuse", text });
@@ -215,16 +216,24 @@ export class Lobby extends DurableObject {
     send(this.people.get(me.peer)?.ws, { t: "msg", text: verdict.text });
   }
 
-  /** Ends the chat and keeps this network out for a week. The message isn't saved. */
-  ban(p) {
-    const { me } = p;
-    const now = Date.now();
-    const until = now + BAN;
-    const sql = this.ctx.storage.sql;
-    sql.exec("DELETE FROM bans WHERE until < ?", now);
-    sql.exec("INSERT OR REPLACE INTO bans VALUES (?, ?)", me.net, until);
+  /** Ends the chat and keeps this network out until the owner lifts it. The message isn't saved. */
+  ban(p, why) {
+    const { net } = p.me;
+    this.saveBan(net, why, Date.now());
     this.stop(p, "banned");
-    this.disconnect(me.net, "banned", until);
+    this.disconnect(net, "banned", this.banId(net));
+  }
+
+  saveBan(net, why, at) {
+    this.ctx.storage.sql.exec("INSERT OR IGNORE INTO banned VALUES (?, ?, ?, ?)", net, newBanId(), why, at);
+  }
+
+  /** Bans made before they had IDs. */
+  keepOldBans() {
+    const sql = this.ctx.storage.sql;
+    if (!sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'bans'").toArray().length) return;
+    for (const { net } of sql.exec("SELECT net FROM bans WHERE until > ?", Date.now()).toArray()) this.saveBan(net, "earlier", Date.now());
+    sql.exec("DROP TABLE bans");
   }
 
   /** Records a strike. True if there was already one within a day. */
@@ -237,15 +246,14 @@ export class Lobby extends DurableObject {
     return again;
   }
 
-  bannedUntil(net) {
-    const [row] = this.ctx.storage.sql.exec("SELECT until FROM bans WHERE net = ? AND until > ?", net, Date.now()).toArray();
-    return row?.until ?? 0;
+  banId(net) {
+    return this.ctx.storage.sql.exec("SELECT id FROM banned WHERE net = ?", net).toArray()[0]?.id;
   }
 
-  disconnect(net, why, until) {
+  disconnect(net, why, banId) {
     for (const p of [...this.people.values()]) {
       if (p.me.net !== net) continue;
-      send(p.ws, { t: "refused", why, until });
+      send(p.ws, { t: "refused", why, banId });
       this.gone(p);
       p.ws.close(1008, why);
     }
@@ -294,15 +302,18 @@ export class Lobby extends DurableObject {
     if (request.method === "POST") {
       const { unban } = await request.json().catch(() => ({}));
       if (typeof unban !== "string") return reply({ error: "request" }, 400);
-      sql.exec("DELETE FROM bans WHERE net = ?", unban);
+      sql.exec("DELETE FROM banned WHERE net = ?", unban);
       sql.exec("DELETE FROM strikes WHERE net = ?", unban);
       sql.exec("DELETE FROM reports WHERE target = ?", unban);
     }
+    // Accepts an ID however it was typed: "bb-7k4q2m", "BB 7K4Q2M" or just part of it.
+    const typed = (new URL(request.url).searchParams.get("id") || "").toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/^BB/, "").slice(0, 6);
     let waiting = 0, chatting = 0;
     for (const { me } of this.people.values()) { if (me.state === "waiting") waiting++; if (me.state === "chat") chatting++; }
     return reply({
       you: net, online: this.people.size, waiting, chats: Math.floor(chatting / 2), needed: REPORTS_TO_BLOCK,
-      bans: sql.exec("SELECT net, until FROM bans WHERE until > ? ORDER BY until DESC LIMIT 200", now).toArray(),
+      total: sql.exec("SELECT COUNT(*) AS n FROM banned").one().n,
+      bans: sql.exec("SELECT net, id, why, at FROM banned WHERE id LIKE ? ORDER BY at DESC LIMIT 100", `BB-${typed}%`).toArray(),
       reports: sql.exec(
         `SELECT target AS net, COUNT(*) AS n, GROUP_CONCAT(DISTINCT reason) AS reasons, MAX(at) AS at
          FROM reports WHERE at > ? GROUP BY target ORDER BY n DESC, at DESC LIMIT 200`, now - DAY).toArray(),
@@ -327,6 +338,12 @@ function compatible(a, b) {
   if (a.id === b.id || a.avoid.includes(b.id) || b.avoid.includes(a.id)) return false;
   const justMet = a.lastId === b.id || b.lastId === a.id;
   return !(justMet && Date.now() - Math.max(a.endedAt || 0, b.endedAt || 0) < REMATCH_PAUSE);
+}
+
+/** Such as BB-7K4Q2M. No letters or digits that are easily mixed up, and no vowels, so no words. */
+function newBanId() {
+  const letters = "23456789CDFGHJKMNPQRTVWX";
+  return "BB-" + [...crypto.getRandomValues(new Uint32Array(6))].map((n) => letters[n % letters.length]).join("");
 }
 
 /** A burst of messages, then about one a second. */

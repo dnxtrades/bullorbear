@@ -6,13 +6,14 @@ const ERRORS = {
 };
 const REASONS = { scam: "scam", abuse: "abuse", sexual: "sexual messages", underage: "seems under 18", other: "something else" };
 const when = (ms) => new Date(ms).toLocaleString("en-GB", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
+const WHY = { threat: "Threat", slur: "Slur", nudes: "Asked for nudes twice", earlier: "Banned before IDs were added" };
 let password = ""; // kept only while this page is open
 
 async function call(body) {
-  $("note").textContent = "";
+  $("note").textContent = $("done").textContent = "";
   let data, ok = false;
   try {
-    const res = await fetch("/api/admin", {
+    const res = await fetch("/api/admin?id=" + encodeURIComponent($("id").value), {
       method: body ? "POST" : "GET",
       headers: { Authorization: "Bearer " + encodeURIComponent(password) },
       body: body && JSON.stringify(body),
@@ -23,8 +24,8 @@ async function call(body) {
   if (!ok) { $("note").textContent = ERRORS[data?.error] || "Couldn't load this. Try again."; return; }
   $("login").hidden = true;
   $("panel").hidden = false;
-  $("now").textContent = `${data.online} online, ${data.chats} chats, ${data.waiting} waiting.`;
-  list("bans", data.bans, data.you, "Unban", (b) => `Until ${when(b.until)}`, "Nobody is banned.");
+  $("now").textContent = `${data.online} online, ${data.chats} chats, ${data.waiting} waiting, ${data.total} banned.`;
+  list("bans", data.bans, data.you, "Lift ban", (b) => `${WHY[b.why] || b.why}, ${when(b.at)}`, $("id").value.trim() ? "No ban with that ID. It may already be lifted." : "Nobody is banned.");
   list("reports", data.reports, data.you, "Clear reports", (r) =>
     `${r.n} of ${data.needed} reports needed for a block: ${r.reasons.split(",").map((x) => REASONS[x] || x).join(", ")}`, "No reports.");
 }
@@ -32,12 +33,12 @@ async function call(body) {
 function list(id, rows, you, action, describe, empty) {
   $(id).replaceChildren(...rows.map((row) => {
     const li = document.createElement("li"), div = document.createElement("div"), small = document.createElement("small"), button = document.createElement("button");
-    div.textContent = "Network " + row.net.slice(0, 8) + (row.net === you ? " (the one you're on now)" : "");
+    div.textContent = (row.id || "Network " + row.net.slice(0, 8)) + (row.net === you ? " (the one you're on now)" : "");
     small.textContent = describe(row);
     div.append(small);
     button.className = "plain";
     button.textContent = action;
-    button.onclick = () => { button.disabled = true; call({ unban: row.net }); };
+    button.onclick = () => { button.disabled = true; call({ unban: row.net }).then(() => { if (row.id && !$("note").textContent) $("done").textContent = `Ban ${row.id} is lifted. They can use the site again.`; }); };
     li.append(div, button);
     return li;
   }));
@@ -45,4 +46,5 @@ function list(id, rows, you, action, describe, empty) {
 }
 
 $("login").addEventListener("submit", (e) => { e.preventDefault(); password = $("password").value; call(); });
+$("search").addEventListener("submit", (e) => { e.preventDefault(); call(); });
 $("refresh").onclick = () => call();

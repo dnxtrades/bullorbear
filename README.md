@@ -9,7 +9,7 @@ Anonymous one-on-one chat about crypto and stocks. Say whether you're bullish or
 - No accounts, and messages aren't saved
 - Every chat opens with a question
 - Stops links, contact details and wallet addresses, the usual start of a scam
-- Masks strong swearing, blocks abuse, and bans threats and slurs for 7 days
+- Masks strong swearing, blocks abuse, and bans threats and slurs until the owner lifts the ban
 - Privately shows helplines to anyone who may be in crisis
 - Live prices for the ten largest coins, light and dark mode, works on phones
 
@@ -46,7 +46,7 @@ Import the repo into Cloudflare twice, in this order. Each push to `main` then u
 Then add these to `bullorbear-lobby`, as type **Secret**:
 
 - `COINGECKO_KEY`: a free Demo key from [CoinGecko](https://www.coingecko.com/en/api/pricing). Without it, prices often don't load.
-- `ADMIN_PASSWORD`: 12 characters or more. Turns on `/admin`, where you can see and lift bans.
+- `ADMIN_PASSWORD`: 12 characters or more. Turns on `/admin`, where you can find a ban by its ID and lift it. **Without it, nobody can lift bans.**
 
 Change the site address in `public/index.html`, and the contact and rules in `public/rules.html`.
 

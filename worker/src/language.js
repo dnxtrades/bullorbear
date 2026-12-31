@@ -2,7 +2,7 @@
  * Decides what happens to swearing and abuse. This file contains the words it
  * looks for, slurs included.
  *
- *   ban    threats and slurs: the chat ends and the sender is banned
+ *   ban    threats and slurs: the chat ends and the sender is banned (`why` says which)
  *   strike blocked, and a second one within a day is a ban
  *   block  not delivered
  *   ok     delivered, with strong swear words masked
@@ -90,12 +90,13 @@ export function judge(text) {
   const plain = simplify(checked);
   const support = SUPPORT.some((re) => re.test(plain));
 
-  if (has(SLURS_BAN, checked) || has(KYS, checked) || THREATS.some((re) => re.test(plain))) return { action: "ban" };
+  if (has(SLURS_BAN, checked)) return { action: "ban", why: "slur" };
+  if (has(KYS, checked) || THREATS.some((re) => re.test(plain))) return { action: "ban", why: "threat" };
   let loose = false;
   for (const m of plain.matchAll(YOURSELF)) {
     const before = plain.slice(0, m.index);
     if (KIND_BEFORE.test(before)) continue; // "please don't kill yourself"
-    if (!LOOSE_BEFORE.test(before)) return { action: "ban" };
+    if (!LOOSE_BEFORE.test(before)) return { action: "ban", why: "threat" };
     loose = true; // "you'll kill yourself with that leverage"
   }
   if (NUDES.test(plain)) return { action: "strike" };

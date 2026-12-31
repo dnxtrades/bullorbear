@@ -12,7 +12,7 @@ const REJECTED = {
   handle: "Not sent: usernames aren't allowed here.",
   phone: "Not sent: that looks like a phone number.",
   abuse: "Not sent: that's abusive. Threats and slurs get you banned.",
-  strike: "Not sent. Ask again and you'll be banned for 7 days.",
+  strike: "Not sent. Ask again and you'll be banned.",
   fast: "Not sent: you're going too fast. Wait a moment and try again.",
 };
 const REFUSED = {
@@ -72,14 +72,33 @@ function receive(m) {
   } else if (m.t === "refused") {
     refused = true;
     showHome();
-    const lines = [...REFUSED[m.why]];
-    if (m.until) lines.push("It ends on " + new Date(m.until).toLocaleString("en-GB", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }));
-    hint(lines.join(". ").replace(/\.?$/, "."), true);
+    hint(REFUSED[m.why].join(". ").replace(/\.?$/, "."), true);
+    if (m.banId) showBanId(m.banId);
   }
 }
 
 /* Home */
 function hint(text, warn = false) { $("hint").textContent = text; $("hint").classList.toggle("warn", warn); }
+/** What a banned person needs to ask for the ban to be lifted. */
+function showBanId(id) {
+  const box = document.createElement("span");
+  box.className = "ban";
+  const code = document.createElement("b"), copy = document.createElement("button"), link = document.createElement("a");
+  code.textContent = id;
+  copy.type = "button";
+  copy.className = "plain";
+  copy.textContent = "Copy ID";
+  copy.onclick = async () => { try { await navigator.clipboard.writeText(id); copy.textContent = "Copied"; } catch {} };
+  link.href = "https://x.com/BullBearSocial";
+  link.target = "_blank";
+  link.rel = "noopener";
+  link.textContent = "@BullBearSocial on X";
+  box.append("Your ban ID: ", code, copy);
+  const help = document.createElement("span");
+  help.append("If you think this is a mistake, send this ID to ", link, ".");
+  $("hint").append(box, help);
+  $("hint").scrollIntoView({ block: "center" });
+}
 function other(title, note) { $("looking-title").textContent = title; $("looking-note").textContent = note; }
 
 function look(next) {
