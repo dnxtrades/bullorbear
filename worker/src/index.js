@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { clean, findProblem } from "./filter.js";
 import { judge } from "./language.js";
 import { promptFor } from "./prompts.js";
+import { networkOf } from "./network.js";
 import { Prices } from "./prices.js";
 
 const TOPICS = ["crypto", "stocks", "any"];
@@ -75,7 +76,7 @@ export class Lobby extends DurableObject {
     const { pathname } = new URL(request.url);
     if (pathname === "/prices") return this.prices.get();
 
-    const net = await this.hash(request.headers.get("CF-Connecting-IP") || "local");
+    const net = await this.hash(networkOf(request.headers.get("CF-Connecting-IP") || "local"));
     if (pathname === "/api/admin") return this.admin(request, net);
 
     const { 0: client, 1: server } = new WebSocketPair();

@@ -64,6 +64,13 @@ assert.equal(ban.why, "banned"); assert.match(ban.banId, /^BB-[2-9A-Z]{6}$/);
 assert.equal((await f.get("left")).why, "banned"); assert(!f.has("msg"));
 const again = await (await person(ipE)).get("refused");
 assert.equal(again.why, "network_banned"); assert.equal(again.banId, ban.banId);
+// On IPv6, another phone on the same Wi-Fi has its own address but shares the ban
+const wifi = `2a02:${[0, 0, 0].map(() => Math.floor(Math.random() * 65535).toString(16)).join(":")}`;
+const [v6] = await pair(wifi + ":a:b:c:d");
+const phone2 = await person(wifi + ":1:2:3:4"); await phone2.get("hello");
+v6.send({ t: "msg", text: "kys" });
+assert.equal((await phone2.get("refused")).banId, (await v6.get("refused")).banId);
+assert.equal((await (await person(wifi + ":9:9:9:9")).get("refused")).why, "network_banned");
 const [g, h] = await pair(ipG);
 g.send({ t: "msg", text: "send nudes" }); assert.equal((await g.get("rejected")).why, "strike");
 g.send({ t: "msg", text: "send nudes" }); assert.equal((await g.get("refused")).why, "banned"); assert(!h.has("msg"));

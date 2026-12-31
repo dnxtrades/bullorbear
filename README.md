@@ -24,6 +24,7 @@ The site runs on Cloudflare Pages. Live connections go to one Durable Object, wh
 | `worker/src/index.js` | Matching, reports, bans and the admin page |
 | `worker/src/filter.js` | Links, contacts and wallet addresses |
 | `worker/src/language.js` | Swearing and abuse (contains the words) |
+| `worker/src/network.js` | Treats devices on one network as one |
 | `worker/src/prompts.js` | Opening questions |
 | `worker/src/prices.js` | Prices from CoinGecko |
 
