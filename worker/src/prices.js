@@ -1,13 +1,11 @@
 // Market prices from Hyperliquid's public API. No key needed. They are the prices
 // of its perpetual futures, which follow the real ones closely and never close.
 //
-// Each group is one request. The first `show` names that Hyperliquid lists are
-// shown, in this order; any after that are spares.
+// Names are shown in this order, up to `show` in each group.
 const GROUPS = [
   { id: "indexes", dex: "xyz", show: 2, index: true, names: { "xyz:SP500": ["S&P 500", "S&P 500 index"], "xyz:XYZ100": ["Nasdaq 100", "Nasdaq 100 index"] } },
-  { id: "crypto", dex: "", show: 10, names: {
-    BTC: ["BTC", "Bitcoin"], ETH: ["ETH", "Ethereum"], BNB: ["BNB", "BNB"], XRP: ["XRP", "XRP"], SOL: ["SOL", "Solana"], TRX: ["TRX", "TRON"],
-    HYPE: ["HYPE", "Hyperliquid"], ZEC: ["ZEC", "Zcash"], DOGE: ["DOGE", "Dogecoin"], XMR: ["XMR", "Monero"], ADA: ["ADA", "Cardano"], LINK: ["LINK", "Chainlink"],
+  { id: "crypto", dex: "", show: 5, names: {
+    BTC: ["BTC", "Bitcoin"], ETH: ["ETH", "Ethereum"], SOL: ["SOL", "Solana"], HYPE: ["HYPE", "Hyperliquid"], BNB: ["BNB", "BNB"],
   } },
   { id: "stocks", dex: "xyz", show: 7, names: {
     "xyz:NVDA": ["NVDA", "Nvidia"], "xyz:AAPL": ["AAPL", "Apple"], "xyz:MSFT": ["MSFT", "Microsoft"], "xyz:GOOGL": ["GOOGL", "Alphabet"],
