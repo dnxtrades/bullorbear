@@ -268,7 +268,7 @@ function coinList(coins) {
     li.title = c.name;
     const add = (tag, text, cls = "") => { const el = document.createElement(tag); el.textContent = text; el.className = cls; li.append(el, " "); };
     add("b", c.symbol);
-    add("span", money(c.price));
+    add("span", c.index ? Math.round(c.price).toLocaleString("en-US") : money(c.price));
     if (c.change !== null) {
       const up = c.change >= 0;
       add("span", `${up ? "▲" : "▼"} ${Math.abs(c.change).toFixed(2)}%`, up ? "up" : "down");
@@ -295,7 +295,7 @@ $("pause").onclick = () => {
   $("pause").setAttribute("aria-label", paused ? "Play prices" : "Pause prices");
 };
 loadPrices();
-setInterval(loadPrices, 5 * 60 * 1000);
+setInterval(loadPrices, 2 * 60 * 1000);
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
   document.title = TITLE;

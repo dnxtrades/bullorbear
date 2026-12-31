@@ -11,7 +11,7 @@ Anonymous one-on-one chat about crypto and stocks. Say whether you're bullish or
 - Stops links, contact details and wallet addresses, the usual start of a scam
 - Masks strong swearing, blocks abuse, and bans threats and slurs until the owner lifts the ban
 - Privately shows helplines to anyone who may be in crisis
-- Live prices for the ten largest coins, light and dark mode, works on phones
+- Live prices for large coins, major stocks, the S&P 500 and the Nasdaq 100, light and dark mode, works on phones
 
 ## How it works
 
@@ -26,7 +26,7 @@ The site runs on Cloudflare Pages. Live connections go to one Durable Object, wh
 | `worker/src/language.js` | Swearing and abuse (contains the words) |
 | `worker/src/network.js` | Treats devices on one network as one |
 | `worker/src/prompts.js` | Opening questions |
-| `worker/src/prices.js` | Prices from CoinGecko |
+| `worker/src/prices.js` | Prices from Hyperliquid |
 
 ## Run it on your computer
 
@@ -44,10 +44,7 @@ Import the repo into Cloudflare twice, in this order. Each push to `main` then u
 1. **Workers**: name `bullorbear-lobby`, root directory `/worker`, deploy command `npx wrangler deploy`
 2. **Pages**: build output directory `public`, no build command
 
-Then add these to `bullorbear-lobby`, as type **Secret**:
-
-- `COINGECKO_KEY`: a free Demo key from [CoinGecko](https://www.coingecko.com/en/api/pricing). Without it, prices often don't load.
-- `ADMIN_PASSWORD`: 12 characters or more. Turns on `/admin`, where you can find a ban by its ID and lift it. **Without it, nobody can lift bans.**
+Then add a **Secret** named `ADMIN_PASSWORD` to `bullorbear-lobby`, with 12 characters or more. It turns on `/admin`, where you can find a ban by its ID and lift it. **Without it, nobody can lift bans.**
 
 Change the site address in `public/index.html`, and the contact and rules in `public/rules.html`.
 

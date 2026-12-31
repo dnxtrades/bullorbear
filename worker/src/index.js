@@ -59,6 +59,7 @@ export class Lobby extends DurableObject {
       try { ctx.storage.sql.exec("ALTER TABLE banned ADD COLUMN home TEXT"); } catch {} // already there
       this.keepOldBans();
       ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS strikes (net TEXT PRIMARY KEY, at INTEGER)");
+      await ctx.storage.delete("prices"); // from the earlier price source
       this.salt = await ctx.storage.get("salt");
       if (!this.salt) {
         this.salt = crypto.randomUUID();
